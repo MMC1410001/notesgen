@@ -414,6 +414,28 @@ python3 -m notesgen run -i "https://www.udemy.com/course/YOUR-COURSE-SLUG/"
 
 That fetches, generates, diagrams, builds and exports.
 
+### The instructor's files and links
+
+Many lectures come with resources: PDFs, slides, starter code as ZIP files,
+and links to Google Drive, GitHub or Replit. Capturing a course with `fetch`
+records them, and every lecture in the notes ends with a
+**Resources** list.
+
+- **Files** are downloaded at the start of `run`, to
+  `output/<course>/resources/`. Udemy's download links expire after a few
+  hours, so this happens before the notes are written.
+- When the run publishes to Drive (`gdoc`, `drive-html` or `drive-pdf`), each
+  file is uploaded once to a private Drive folder named
+  `<course> - resources`, and the notes link to that copy. Otherwise they link
+  to the local copy.
+- **External links** are listed as they are and never downloaded.
+- A file that could not be downloaded is still listed, with a link to its
+  lecture on Udemy, where you can download it by hand. Capture the course
+  again (`--refetch`) for fresh download links.
+
+Pass `--no-resources` to `run` to leave them out. Resources come from a course
+you have bought; keep them, like the notes, to yourself.
+
 ### Diagrams in Word documents
 
 Diagrams render live in the web page output with no setup. To embed them as
@@ -602,6 +624,7 @@ Useful flags:
 | `--split-sections` | one Google Doc per section |
 | `--attach [PORT]` | drive a Chrome you launched yourself |
 | `--refetch` | re-download from Udemy instead of reusing the last download |
+| `--no-resources` | leave out the instructor's files and links |
 
 ---
 
@@ -702,7 +725,7 @@ transcript regenerates only that lecture. `--force` overrides.
 ### Tests
 
 ```bash
-python3 tests_mdparse.py && python3 tests_quality.py
+python3 tests_mdparse.py && python3 tests_quality.py && python3 tests_resources.py
 ```
 
 Covers the Markdown parser and the diagram sanitiser. The emphasis cases matter

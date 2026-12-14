@@ -41,9 +41,9 @@ LOGIN_TIMEOUT_SECONDS = 600
 CURRICULUM = (
     "https://www.udemy.com/api-2.0/courses/{course_id}/subscriber-curriculum-items/"
     "?page_size=1000"
-    "&fields[lecture]=id,title,object_index,asset"
+    "&fields[lecture]=id,title,object_index,asset,supplementary_assets"
     "&fields[chapter]=id,title,object_index"
-    "&fields[asset]=captions,title,asset_type"
+    "&fields[asset]=captions,title,asset_type,filename,external_url,file_size"
     "&fields[caption]=id,locale_id,url,source"
 )
 LECTURE = (
@@ -82,6 +82,13 @@ NO_TRANSCRIPT = "[No transcript available for this lecture]"
 # Written beside a fetched course so later runs can recognise it and reuse it
 # instead of opening a browser again.
 SOURCE_MARKER = ".source"
+# Each lecture's attached files and links, keyed by lecture slug; see resources.py.
+RESOURCES_FILE = "_resources.json"
+# A signed CDN link for one attached file, valid for a few hours.
+ASSET_URL = (
+    "https://www.udemy.com/api-2.0/users/me/subscribed-courses/{course_id}"
+    "/lectures/{lecture_id}/supplementary-assets/{asset_id}/?fields[asset]=download_urls"
+)
 HEADER = "Course: {course}\nChapter: {chapter}\nLecture: {lecture}\n" + "-" * 40 + "\n\n"
 
 
@@ -459,6 +466,7 @@ def _write_tree(page, course_id: int, course: str, items: list[dict], workdir: P
     chapter_dir: Path | None = None
     chapter_title = "Course Content"
     written = missing = 0
+    resources: dict[str, dict] = {}
 
     for item in items:
         kind = item.get("_class")
@@ -494,10 +502,49 @@ def _write_tree(page, course_id: int, course: str, items: list[dict], workdir: P
             encoding="utf-8",
         )
         print(f"    {'--' if kind_note else 'ok'}  {chapter_no:02d}.{lecture_no:02d} {title[:56]}")
+        found = _resources(page, course_id, item)
+        if found:
+            resources[f"{chapter_dir.name}/{path.stem}"] = {
+                "lecture_id": item.get("id"), "resources": found,
+            }
 
     print(f"\n  {written} lecture(s) with transcripts, {missing} without")
+    res_file = root / RESOURCES_FILE
+    if resources:
+        res_file.write_text(json.dumps(resources, indent=2), encoding="utf-8")
+    else:
+        res_file.unlink(missing_ok=True)
     _write_combined(root, course)
     return root
+
+
+def _resources(page, course_id: int, item: dict) -> list[dict]:
+    """The lecture's attached files and links, as notesgen/resources.py stores them.
+
+    A file whose link cannot be resolved is still listed, so the notes can say
+    where to find it.
+    """
+    out: list[dict] = []
+    for a in item.get("supplementary_assets") or []:
+        if a.get("asset_type") == "ExternalLink":
+            if a.get("external_url"):
+                out.append({"kind": "link", "title": a.get("title") or a["external_url"],
+                            "url": a["external_url"]})
+            continue
+        url = ""
+        try:
+            d = _api(page, ASSET_URL.format(course_id=course_id, lecture_id=item["id"],
+                                            asset_id=a["id"]))
+            for entries in (d.get("download_urls") or {}).values():
+                if entries and entries[0].get("file"):
+                    url = entries[0]["file"]
+                    break
+        except Exception:  # noqa: BLE001 - listed without a link instead
+            pass
+        out.append({"kind": "file", "title": a.get("title") or a.get("filename"),
+                    "filename": a.get("filename") or a.get("title"),
+                    "size": a.get("file_size"), "url": url})
+    return out
 
 
 def _lecture_text(page, course_id: int, item: dict) -> str | None:

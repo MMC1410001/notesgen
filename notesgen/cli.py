@@ -25,6 +25,7 @@ from . import ingest
 from . import links as links_mod
 from . import outputs as outputs_mod
 from . import pdf as pdf_mod
+from . import resources as resources_mod
 from .providers import base as providers_base
 from . import setup_cmd
 from .discover import STATUS_NO_TRANSCRIPT, course_name, discover, flatten
@@ -376,6 +377,17 @@ def cmd_push(args) -> int:
     return 0
 
 
+def _resources_context(args):
+    """What the resources steps need, or None when the course has none."""
+    course_dir, name, root, md_root, _docx, manifest_path = _paths(args)
+    data = resources_mod.load(course_dir)
+    if not data:
+        return None
+    root.mkdir(parents=True, exist_ok=True)
+    sections = _select(discover(course_dir), args.section, args.only)
+    return data, sections, root, md_root, Manifest(manifest_path), course_dir, name
+
+
 def cmd_run(args) -> int:
     """One command: fetch if needed, generate, and produce what was asked for."""
     try:
@@ -387,12 +399,29 @@ def cmd_run(args) -> int:
     print("\nWill produce:")
     print(outputs_mod.describe(wanted))
 
+    res = None if args.no_resources else _resources_context(args)
+    if res:
+        # Udemy's file links expire within hours, so fetch before writing notes.
+        data, sections, root, _md_root, manifest, _course_dir, _name = res
+        print("\nDownloading the instructor's files")
+        print(f"  files: {resources_mod.download(data, sections, root, manifest)}")
+
     rc = cmd_generate(args)
     if rc and not args.keep_going:
         return rc
 
     if "diagrams" in wanted:
         rc = cmd_diagram(args) or rc
+
+    if res:
+        data, sections, root, md_root, manifest, course_dir, name = res
+        if any(o in wanted for o in ("gdoc", "drive-html", "drive-pdf")):
+            config_dir = Path(getattr(args, "config_dir", None)
+                              or PROJECT_ROOT / ".gdocs").expanduser()
+            print("\nUploading the instructor's files to Drive")
+            print(f"  files: {resources_mod.upload(data, sections, root, manifest, name, config_dir)}")
+        n = resources_mod.write_sidecars(data, sections, md_root, root, course_dir, manifest)
+        print(f"  resources listed for {n} lecture(s)")
 
     if "docx" in wanted:
         rc = cmd_build(args) or rc
@@ -578,6 +607,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("run", help="generate, then build and export every format")
     common(p, generating=True, building=True, exporting=True)
     p.add_argument("--keep-going", action="store_true", help="build even if some lectures failed")
+    p.add_argument("--no-resources", action="store_true",
+                   help="do not download or list the instructor's files and links")
     p.add_argument("--no-docx", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--no-diagrams", action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
